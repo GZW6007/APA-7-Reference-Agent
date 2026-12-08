@@ -1,5 +1,8 @@
 import importlib.util
 import socket
+import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -42,6 +45,31 @@ class LauncherTests(unittest.TestCase):
                 launcher.open_page('http://127.0.0.1:8000', reporter)
             reporter.close()
             self.assertIn('Open this URL manually', (Path(directory) / 'startup.log').read_text())
+
+    @unittest.skipUnless(os.name == 'nt', 'Requires Windows cmd.exe')
+    def test_batch_creates_logs_when_no_python_is_on_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copy2(Path(__file__).parents[1] / 'start-web.bat', root)
+            (root / 'launch.py').write_text('raise AssertionError("Must not run without Python")')
+            env = dict(os.environ, PATH='', APA7_NO_PAUSE='1')
+            result = subprocess.run([os.environ['COMSPEC'], '/d', '/c', 'start-web.bat'], cwd=root, env=env,
+                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+            self.assertNotEqual(0, result.returncode)
+            self.assertTrue((root / 'startup.log').is_file())
+            self.assertIn('No working Python', (root / 'startup-bootstrap.log').read_text(errors='replace'))
+
+    @unittest.skipUnless(os.name == 'nt', 'Requires Windows cmd.exe')
+    def test_batch_records_incomplete_download_before_python(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copy2(Path(__file__).parents[1] / 'start-web.bat', root)
+            result = subprocess.run([os.environ['COMSPEC'], '/d', '/c', 'start-web.bat'], cwd=root,
+                                    env=dict(os.environ, APA7_NO_PAUSE='1'), stdin=subprocess.DEVNULL,
+                                    capture_output=True, timeout=20)
+            self.assertNotEqual(0, result.returncode)
+            self.assertTrue((root / 'startup.log').is_file())
+            self.assertIn('launch.py was not found', (root / 'startup-bootstrap.log').read_text(errors='replace'))
 
     def test_default_log_is_inside_project(self):
         self.assertEqual(Path(__file__).parents[1] / 'startup.log', launcher.LOG_PATH)

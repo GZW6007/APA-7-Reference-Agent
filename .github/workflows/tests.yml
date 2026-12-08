@@ -38,5 +38,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: startup-log-${{ matrix.os }}
-          path: startup.log
+          path: |
+            startup.log
+            startup-bootstrap.log
           if-no-files-found: ignore

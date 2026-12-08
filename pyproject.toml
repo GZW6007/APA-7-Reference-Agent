@@ -4,18 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "apa7-reference-agent"
-version = "0.2.0"
+version = "0.6.1"
 description = "A conservative APA 7 reference verification CLI"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
 authors = [{name = "APA 7 Reference Agent contributors"}]
-dependencies = []
+dependencies = ["pydantic>=2.9"]
 
 [project.optional-dependencies]
 documents = ["pypdf>=5.0", "python-docx>=1.1"]
-web = ["fastapi>=0.115", "uvicorn[standard]>=0.32", "python-multipart>=0.0.12"]
-all = ["pypdf>=5.0", "python-docx>=1.1", "fastapi>=0.115", "uvicorn[standard]>=0.32", "python-multipart>=0.0.12"]
+web = ["fastapi>=0.115", "uvicorn>=0.32", "python-multipart>=0.0.12"]
+all = ["pypdf>=5.0", "python-docx>=1.1", "fastapi>=0.115", "uvicorn>=0.32", "python-multipart>=0.0.12"]
 dev = ["pytest>=8.0", "httpx>=0.27"]
 
 [project.scripts]

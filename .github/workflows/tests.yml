@@ -4,20 +4,39 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
-    runs-on: ubuntu-latest
-
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.12']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
           cache: pip
-
       - name: Install dependencies
-        run: pip install -e ".[all,dev]"
-
+        run: python -m pip install -e ".[all,dev]"
       - name: Run tests
         run: python -m unittest discover -s tests -v
+      - name: Smoke test desktop launcher (Linux)
+        if: runner.os != 'Windows'
+        run: python launch.py --smoke-test
+      - name: Smoke test Windows batch launcher
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: start-web.bat --smoke-test
+      - name: Keep startup log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: startup-log-${{ matrix.os }}
+          path: startup.log
+          if-no-files-found: ignore

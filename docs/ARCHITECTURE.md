@@ -1,82 +1,40 @@
-# Architecture and Roadmap
+# v0.6.1 架構
 
-## Goal
+本版本從 GitHub v0.2.0 重建，新增獨立的 AI 網頁流程。舊 CLI 透過原本的 pipeline.py 運作，避免把兩種回報格式混用。
 
-The system is an evidence-bounded reference agent: it performs a multi-step workflow, calls external metadata tools, evaluates confidence, takes safe corrective action, and escalates uncertain cases to a person. It is not an unconstrained citation generator.
-
-## PoC flow
+## 網頁流程
 
 ```mermaid
 flowchart TD
-    A[Academic document] --> B[Text extractor]
-    B --> C[Reference-section detector]
-    C --> D[Reference splitter]
-    D --> E[APA rule checks]
-    D --> F{DOI present?}
-    F -->|Yes| G[Exact Crossref lookup]
-    F -->|No| H[Title candidate search]
-    G --> I{Exact metadata?}
-    H --> J{Similarity threshold?}
-    I -->|Yes| K[Safe correction]
-    I -->|No| L[Unverifiable]
-    J -->|Yes| M[Human review suggestion]
-    J -->|No| N[Needs review]
-    E --> O[JSON and Markdown report]
-    K --> O
-    L --> O
-    M --> O
-    N --> O
+    A[上傳文件或貼上文字] --> B[Source 文字與頁碼位置]
+    B --> C{功能模式}
+    C --> D[分段定位文獻清單]
+    D --> E[重疊視窗切分完整條目]
+    E --> F[原文 DOI 查詢]
+    F --> G[逐筆欄位抽取與 APA 建議]
+    C --> H[辨識單篇文獻前段資訊]
+    H --> I[DOI metadata 與候選引用]
+    G --> J[原文與候選並列]
+    I --> J
 ```
 
-## Modules
+## 模組
 
-| Module | Responsibility |
+| 模組 | 責任 |
 |---|---|
-| `extractors.py` | Input adapters and reference-section extraction |
-| `references.py` | Entry splitting, DOI extraction, title guess |
-| `providers/` | Replaceable metadata-provider interface and Crossref adapter |
-| `apa.py` | Deterministic rule checks and supported formatters |
-| `pipeline.py` | Orchestration, confidence policy, correction boundary |
-| `reporting.py` | Stable JSON schema and human-readable outputs |
-| `cli.py` | Command-line interface and exit behavior |
-| `web/app.py` | FastAPI upload boundary and JSON API |
-| `web/static/` | Responsive browser interface and client-side exports |
+| `launch.py` | 本機依賴安裝、UTF-8 啟動紀錄、埠選擇、健康檢查、自動開啟瀏覽器 |
+| `llm.py` | Provider 設定、Ollama／Gemini HTTP、結構化輸出、Pydantic 驗證與最多一次格式重試 |
+| `ai_workflow.py` | 原文位置、清單偵測、條目切分、欄位抽取、APA 審查、單篇候選引用 |
+| `providers/crossref.py` | 書目來源查詢；AI 流程只呼叫 `lookup_doi` |
+| `apa.py` | 既有 DOI 格式規則及部分來源 formatter |
+| `web/app.py` | 上傳大小限制、暫存檔生命週期、錯誤呈現、匯出 |
+| `web/static/` | 可視化 LLM 設定、兩種功能、卡片、篩選、下載 |
+| `pipeline.py` / `cli.py` | 保留原 v0.2.0 規則式 CLI |
 
-## Why no LLM in the first correction path
+Ollama 的 chat 使用 `stream=false` 與 JSON Schema 的 `format`。本機 HTTP 不使用系統代理，也不接受 redirect；網址限 loopback，避免誤把文件送到任意遠端。Gemini 僅在明確選取時呼叫固定 Google 網址，Key 放 header、不放 URL。
 
-An LLM can help classify unusual reference types or recover malformed fields, but it should not be the source of truth for metadata. The PoC uses deterministic parsing plus external bibliographic evidence. Later versions can add an LLM as a bounded proposal tool whose output still requires provider corroboration or human approval.
+LLM JSON 與跨欄位範圍都經檢查。模型回傳 JSON／schema 不合法可重試一次；HTTP 錯誤、範圍衝突或可能漏列會直接停止。模型回傳的 confidence 僅是自評。
 
-## Production roadmap
+原文是資料而非指令；prompt 明確要求忽略文件內指令。但模型仍可能判斷錯誤或產生錯誤引用，因此所有候選皆需人工核對。DOI／數字新值檢查只是一道限制，不能保證其他欄位完全不會被模型改錯。
 
-### Phase 1 — harden the CLI
-
-- Add OCR with explicit page-level confidence.
-- Preserve DOCX runs and inspect italics/hanging indents.
-- Add CSL-based formatting and more source types.
-- Add OpenAlex, DataCite, PubMed, ISBN, and library-catalog providers.
-- Merge provider evidence and expose field-level provenance.
-- Add duplicate detection and in-text citation reconciliation.
-- Add golden-file tests with multilingual references.
-
-### Phase 2 — harden the service boundary
-
-- Move long analyses from an in-process worker thread to a durable job queue.
-- Store uploads encrypted with deletion/retention controls.
-- Add rate limiting, structured logs, provider health metrics, and retry queues.
-- Version the report schema and formatter rules.
-
-### Phase 3 — expand the Web UI
-
-- Add side-by-side field-level accept/reject controls.
-- Add DOCX, RIS, BibTeX, and CSL-JSON exports.
-- Persist opt-in projects and audit history behind authentication.
-- Add internationalization and richer keyboard navigation tests.
-- Never apply uncertain changes without an explicit user action.
-
-## Security and privacy
-
-- Treat uploaded documents as confidential by default.
-- Send only the minimum citation query needed to metadata providers; do not upload full documents.
-- Do not log document text or secrets.
-- The current Web app validates the extension and size, stores each upload in a request-scoped temporary directory, and removes it after analysis.
-- Before public multi-user deployment, add MIME sniffing, malware scanning, parser isolation, strict CPU/memory limits, rate limiting, and an explicit privacy notice.
+公開部署、跨電腦 Ollama、持久化歷程與即時逐筆進度並未包含於本機 PoC。

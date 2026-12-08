@@ -1,216 +1,174 @@
-const $ = (selector, root = document) => root.querySelector(selector);
-const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+"use strict";
+const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => [...document.querySelectorAll(selector)];
+const state = { mode: "checker", report: null, busy: false, filter: "all" };
+const labels = { format_passed: "格式初檢通過", needs_correction: "需修正／確認", undetermined: "無法確定" };
+const models = { ollama: "gemma4:12b", gemini: "gemini-2.5-flash-lite" };
+let activeProvider = "ollama";
 
-const state = { file: null, report: null, filter: "all", progressTimer: null };
-const elements = {
-  form: $("#uploadForm"), input: $("#fileInput"), dropzone: $("#dropzone"), selected: $("#selectedFile"),
-  fileName: $("#fileName"), fileSize: $("#fileSize"), fileType: $("#fileType"), remove: $("#removeFile"),
-  button: $("#analyzeButton"), settingsToggle: $("#settingsToggle"), settings: $("#settingsPanel"),
-  online: $("#onlineToggle"), autoFix: $("#autoFixToggle"), threshold: $("#thresholdRange"), thresholdValue: $("#thresholdValue"),
-  processing: $("#processing"), processingText: $("#processingText"), progress: $("#progressBar"),
-  results: $("#results"), list: $("#referenceList"), emptyFilter: $("#emptyFilter"), toast: $("#toast")
-};
-
-const formatBytes = (bytes) => bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-const statusLabel = { verified: "已查證", needs_review: "需人工確認", unverifiable: "無法驗證" };
-
-function showToast(message) {
-  elements.toast.textContent = message;
-  elements.toast.classList.add("show");
-  window.clearTimeout(showToast.timer);
-  showToast.timer = window.setTimeout(() => elements.toast.classList.remove("show"), 2200);
+function node(tag, className, value) {
+  const item = document.createElement(tag);
+  if (className) item.className = className;
+  if (value !== undefined) item.textContent = value;
+  return item;
 }
-
-function selectFile(file) {
-  if (!file) return;
-  const extension = `.${file.name.split(".").pop().toLowerCase()}`;
-  if (![".pdf", ".docx", ".txt", ".md"].includes(extension)) return showToast("請選擇 PDF、DOCX、TXT 或 Markdown 檔案");
-  if (file.size > 15 * 1024 * 1024) return showToast("檔案大小不可超過 15 MB");
-  state.file = file;
-  elements.fileName.textContent = file.name;
-  elements.fileSize.textContent = `${formatBytes(file.size)} · 準備分析`;
-  elements.fileType.textContent = extension.slice(1).toUpperCase();
-  elements.selected.hidden = false;
-  elements.dropzone.hidden = true;
-  elements.button.disabled = false;
+function errorMessage(message) { $("#errorBox").textContent = message; $("#errorBox").hidden = false; }
+function settings(form) {
+  const provider = $("#provider").value;
+  const model = $("#model").value.trim();
+  if (!model) throw new Error("請填入模型名稱；Ollama 可使用 ollama list 確認。");
+  if (provider === "gemini" && !$("#apiKey").value.trim()) throw new Error("請先填入 Gemini API Key。");
+  form.append("provider", provider); form.append("model", model);
+  if (provider === "ollama") form.append("base_url", $("#baseUrl").value.trim());
+  else form.append("api_key", $("#apiKey").value.trim());
+  return form;
 }
-
-function clearFile() {
-  state.file = null;
-  elements.input.value = "";
-  elements.selected.hidden = true;
-  elements.dropzone.hidden = false;
-  elements.button.disabled = true;
+function lock(busy) {
+  state.busy = busy;
+  $$("button, input, select, textarea").forEach((item) => { item.disabled = busy; });
 }
-
-elements.dropzone.addEventListener("click", () => elements.input.click());
-elements.dropzone.addEventListener("keydown", (event) => { if (["Enter", " "].includes(event.key)) { event.preventDefault(); elements.input.click(); } });
-elements.input.addEventListener("change", () => selectFile(elements.input.files[0]));
-elements.remove.addEventListener("click", clearFile);
-["dragenter", "dragover"].forEach((name) => elements.dropzone.addEventListener(name, (event) => { event.preventDefault(); elements.dropzone.classList.add("dragging"); }));
-["dragleave", "drop"].forEach((name) => elements.dropzone.addEventListener(name, (event) => { event.preventDefault(); elements.dropzone.classList.remove("dragging"); }));
-elements.dropzone.addEventListener("drop", (event) => selectFile(event.dataTransfer.files[0]));
-elements.settingsToggle.addEventListener("click", () => {
-  const expanded = elements.settingsToggle.getAttribute("aria-expanded") === "true";
-  elements.settingsToggle.setAttribute("aria-expanded", String(!expanded));
-  elements.settings.hidden = expanded;
+$("#provider").addEventListener("change", () => {
+  models[activeProvider] = $("#model").value;
+  activeProvider = $("#provider").value;
+  const local = activeProvider === "ollama";
+  $("#model").value = models[activeProvider];
+  $("#baseUrlField").hidden = !local; $("#apiKeyField").hidden = local;
+  $("#ollamaGuide").hidden = !local; $("#geminiGuide").hidden = local;
+  $("#connectionBadge").textContent = local ? "Ollama · 本機執行" : "Gemini · 雲端服務";
+  $("#connectionStatus").textContent = "設定已變更，請重新測試連線。";
 });
-elements.threshold.addEventListener("input", () => { elements.thresholdValue.value = `${elements.threshold.value}%`; });
-
-function startProgress() {
-  const phases = [
-    [18, "讀取文件與定位參考文獻…"], [37, "切分並解析書目欄位…"],
-    [59, "查詢 DOI 與書目 metadata…"], [78, "檢查 APA 7 格式規則…"], [91, "整理修正建議與稽核報告…"]
-  ];
-  let index = 0;
-  elements.progress.style.width = "8%";
-  elements.processingText.textContent = phases[0][1];
-  state.progressTimer = window.setInterval(() => {
-    if (index >= phases.length) return;
-    elements.progress.style.width = `${phases[index][0]}%`;
-    elements.processingText.textContent = phases[index][1];
-    index += 1;
-  }, 900);
+["#model", "#baseUrl", "#apiKey"].forEach((selector) => $(selector).addEventListener("input", () => {
+  $("#connectionStatus").textContent = "設定已變更，請重新測試連線。";
+}));
+async function post(url, form) {
+  let response;
+  try { response = await fetch(url, { method: "POST", body: form }); }
+  catch { throw new Error("無法連線到本機 Python 後端，請確認 PowerShell 的伺服器仍在執行。"); }
+  let body;
+  try { body = await response.json(); }
+  catch { throw new Error(`伺服器未回傳 JSON（HTTP ${response.status}），請檢查後端是否正常。`); }
+  if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : `請求格式錯誤（HTTP ${response.status}）。`);
+  return body;
 }
-
-function stopProgress(success = true) {
-  window.clearInterval(state.progressTimer);
-  elements.progress.style.width = success ? "100%" : "8%";
-}
-
-elements.form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (!state.file) return;
-  const form = new FormData();
-  form.append("file", state.file);
-  form.append("offline", String(!elements.online.checked));
-  form.append("auto_fix", String(elements.autoFix.checked));
-  form.append("title_threshold", String(Number(elements.threshold.value) / 100));
-  elements.button.disabled = true;
-  elements.processing.hidden = false;
-  elements.results.hidden = true;
-  startProgress();
-  elements.processing.scrollIntoView({ behavior: "smooth", block: "center" });
+$("#testConnection").addEventListener("click", async () => {
+  if (state.busy) return;
   try {
-    const response = await fetch("/api/analyze", { method: "POST", body: form });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "分析失敗，請稍後再試。");
-    state.report = data;
-    stopProgress(true);
-    window.setTimeout(() => {
-      elements.processing.hidden = true;
-      renderReport(data);
-      elements.results.hidden = false;
-      elements.results.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 350);
-  } catch (error) {
-    stopProgress(false);
-    elements.processing.hidden = true;
-    elements.button.disabled = false;
-    showToast(error.message);
-  }
+    const form = settings(new FormData());
+    lock(true); $("#connectionStatus").textContent = "正在連線並測試 JSON 輸出；首次載入模型可能需要數分鐘…";
+    const data = await post("/api/ai/test", form);
+    $("#connectionStatus").textContent = `✓ ${data.model}：${data.message}`;
+  } catch (error) { $("#connectionStatus").textContent = error.message; }
+  finally { lock(false); }
 });
-
-function addText(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  node.textContent = text;
-  return node;
+function mode(value) {
+  if (state.busy) return;
+  state.mode = value;
+  const single = value === "generator";
+  $("#checkerMode").classList.toggle("active", !single); $("#checkerMode").setAttribute("aria-pressed", String(!single));
+  $("#generatorMode").classList.toggle("active", single); $("#generatorMode").setAttribute("aria-pressed", String(single));
+  $("#taskTitle").textContent = single ? "產生單篇文獻 APA 7 引用" : "檢查論文參考文獻";
+  $("#taskHelp").textContent = single ? "上傳單篇文獻，或貼上 DOI／文章書目資訊。只有網址時，請一併提供內容；目前不抓取網址頁面。" : "上傳論文或貼上參考文獻列表。AI 依書目內容辨識清單，沒有標題也可嘗試；找不到可靠清單就停止。";
+  $("#analyzeButton").textContent = single ? "產生候選引用" : "開始檢查參考文獻";
+  $("#results").hidden = true; $("#errorBox").hidden = true;
 }
-
-function renderReference(result) {
-  const card = document.createElement("article");
-  card.className = "reference-card";
-  card.dataset.status = result.status;
-  const top = document.createElement("button");
-  top.type = "button";
-  top.className = "reference-top";
-  top.setAttribute("aria-expanded", "false");
-  top.append(addText("span", "reference-number", String(result.index).padStart(2, "0")));
-  const preview = document.createElement("span"); preview.className = "reference-preview";
-  preview.append(addText("p", "", result.original), addText("small", "", result.verification_reason || "尚無查證說明"));
-  top.append(preview, addText("span", `status-badge ${result.status}`, statusLabel[result.status]), addText("span", "chevron", "⌄"));
-  const detail = document.createElement("div"); detail.className = "reference-detail";
-  if (result.corrected) {
-    const block = document.createElement("div"); block.className = "detail-block";
-    block.append(addText("span", "detail-label", result.correction_applied ? "已套用修正" : "修正建議（未套用）"));
-    const correction = addText("p", `correction${result.correction_applied ? "" : " suggested"}`, result.corrected); block.append(correction);
-    const copy = addText("button", "copy-button", "複製這筆文獻"); copy.type = "button";
-    copy.addEventListener("click", () => navigator.clipboard.writeText(result.corrected).then(() => showToast("已複製修正文獻")));
-    block.append(copy); detail.append(block);
-  }
-  if (result.issues?.length) {
-    const block = document.createElement("div"); block.className = "detail-block"; block.append(addText("span", "detail-label", "APA 7 檢查結果"));
-    const list = document.createElement("ul"); list.className = "issue-list";
-    result.issues.forEach((issue) => { const item = document.createElement("li"); item.append(addText("i", `issue-severity ${issue.severity}`, ""), addText("span", "", issue.message)); list.append(item); });
-    block.append(list); detail.append(block);
-  }
-  if (result.metadata) {
-    const metadata = result.metadata;
-    const parts = [metadata.source, metadata.match_method, `信心值 ${Math.round(metadata.score * 100)}%`];
-    const block = document.createElement("div"); block.className = "detail-block"; block.append(addText("span", "detail-label", "查證依據"), addText("p", "metadata-line", parts.filter(Boolean).join(" · ")));
-    detail.append(block);
-  }
-  top.addEventListener("click", () => { const open = card.classList.toggle("open"); top.setAttribute("aria-expanded", String(open)); });
-  card.append(top, detail);
-  return card;
+$("#checkerMode").addEventListener("click", () => mode("checker"));
+$("#generatorMode").addEventListener("click", () => mode("generator"));
+// File input and drag-and-drop share the same upload path.
+$(".file-picker").addEventListener("dragover", (event) => { event.preventDefault(); });
+$(".file-picker").addEventListener("drop", (event) => {
+  event.preventDefault();
+  if (!state.busy && event.dataTransfer.files.length === 1) $("#fileInput").files = event.dataTransfer.files;
+});
+$("#analyzeForm").addEventListener("submit", async (event) => {
+  event.preventDefault(); if (state.busy) return;
+  let ticker;
+  $("#errorBox").hidden = true;
+  try {
+    const form = settings(new FormData());
+    const file = $("#fileInput").files[0], text = $("#sourceText").value.trim();
+    if (!file && !text) throw new Error("請選擇文件或貼上文字。");
+    if (file && text) throw new Error("請使用檔案或貼上文字其中一種方式；可清除另一個輸入再分析。");
+    if (file && file.size > 15 * 1024 * 1024) throw new Error("檔案超過 15 MB，請另存部分頁面後上傳。");
+    if (file) form.append("file", file); else form.append("text", text);
+    form.append("mode", state.mode); form.append("offline", String(!$("#doiLookup").checked));
+    lock(true); $("#results").hidden = true; $("#processing").hidden = false;
+    const began = Date.now(); $("#elapsed").textContent = "已經過 0 秒";
+    ticker = setInterval(() => { $("#elapsed").textContent = `已經過 ${Math.floor((Date.now() - began) / 1000)} 秒`; }, 1000);
+    state.report = await post("/api/analyze", form);
+    renderReport(state.report);
+    $("#results").hidden = false; $("#results").scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (error) { errorMessage(error.message); }
+  finally { clearInterval(ticker); lock(false); $("#processing").hidden = true; }
+});
+function block(label, text, className = "") {
+  const item = node("div", "detail-block");
+  item.append(node("span", "detail-label", label), node("p", className, text));
+  return item;
 }
-
+function renderReference(item, single = false) {
+  const card = node("article", "reference-card"); card.dataset.status = item.status;
+  const top = node("button", "reference-top"); top.type = "button";
+  top.setAttribute("aria-expanded", String(single)); if (single) card.classList.add("open");
+  const preview = node("span", "reference-preview");
+  preview.append(node("p", "", item.original || item.metadata.title || "單篇文獻"), node("small", "", item.doi_evidence.reason));
+  top.append(node("span", "reference-number", single ? "01" : String(item.index).padStart(2, "0")), preview,
+             node("span", `status-badge ${item.status}`, labels[item.status]), node("span", "chevron", "⌄"));
+  top.addEventListener("click", () => { const expanded = card.classList.toggle("open"); top.setAttribute("aria-expanded", String(expanded)); });
+  const detail = node("div", "reference-detail");
+  detail.append(block("候選 APA 7 引用（未自動套用）", item.suggested_reference || "資料不足或無法可靠產生候選；請參考下方問題與原文。", "correction suggested"));
+  if (item.suggested_reference) {
+    const copy = node("button", "copy-button", "複製候選引用"); copy.type = "button";
+    copy.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(item.suggested_reference); copy.textContent = "已複製"; }
+      catch { copy.textContent = "無法存取剪貼簿，請手動選取文字複製"; }
+    }); detail.append(copy);
+  }
+  detail.append(block("類型與模型自評信心", `${item.reference_type} · ${Math.round(item.confidence * 100)}%`));
+  if (item.position) detail.append(block("原文位置", `第 ${item.position.start_line}–${item.position.end_line} 行${item.position.start_page ? ` · PDF 第 ${item.position.start_page}–${item.position.end_page} 頁` : ""} · 切分自評 ${Math.round(item.position.confidence * 100)}%`));
+  if (item.issues.length) {
+    const list = node("ul", "issue-list");
+    item.issues.forEach((issue) => { const li = node("li"); li.append(node("span", "", `[${issue.field}] ${issue.issue}${issue.original ? `\n原文：${issue.original}` : ""}\n建議：${issue.suggestion}`)); list.append(li); });
+    const holder = node("div", "detail-block"); holder.append(node("span", "detail-label", "問題與修正方向"), list); detail.append(holder);
+  }
+  const fields = node("dl", "fields-grid");
+  const names = { authors: "作者", year: "年份", title: "標題", source_title: "來源", volume: "卷", issue: "期", pages: "頁碼", publisher: "出版社", doi: "DOI", url: "URL" };
+  Object.entries(item.metadata).forEach(([key, value]) => fields.append(node("dt", "", names[key] || key), node("dd", "", (Array.isArray(value) ? value.join("、") : value) || "未辨識／未提供")));
+  const fieldBlock = node("div", "detail-block"); fieldBlock.append(node("span", "detail-label", "AI 從原文抽取的欄位（待核對）"), fields); detail.append(fieldBlock);
+  detail.append(block("說明", item.explanation || "請依原始來源核對格式。"));
+  if (item.citation_source) detail.append(block("候選資料來源", item.citation_source));
+  if (item.doi_evidence.record) {
+    const record = item.doi_evidence.record;
+    detail.append(block("Crossref 查得的書目（獨立證據）", `${record.title || "未提供標題"}\n${record.container_title || ""} · ${record.year || "未提供年份"}\nhttps://doi.org/${record.doi}`));
+  }
+  card.append(top, detail); return card;
+}
 function renderReport(report) {
-  $("#resultsSubtitle").textContent = `${report.upload.filename} · ${report.summary.total} 筆參考文獻`;
-  $("#countTotal").textContent = report.summary.total;
-  $("#countVerified").textContent = report.summary.verified;
-  $("#countReview").textContent = report.summary.needs_review;
-  $("#countUnknown").textContent = report.summary.unverifiable;
-  elements.list.replaceChildren(...report.results.map(renderReference));
-  state.filter = "all";
-  $$(".filter-tabs button").forEach((button) => button.classList.toggle("active", button.dataset.filter === "all"));
-  applyFilter();
+  const single = report.mode === "generator";
+  $("#resultsTitle").textContent = single ? "單篇文獻候選引用" : "參考文獻分析結果";
+  $("#resultsSubtitle").textContent = report.input_file;
+  $("#summaryGrid").hidden = single; $("#resultsToolbar").hidden = single;
+  $("#reportNotes").textContent = single ? "候選引用須人工核對。沒有 DOI 查證仍可根據原文提出候選。" : (report.notes || []).join("\n");
+  $("#emptyFilter").hidden = true;
+  if (single) { $("#referenceList").replaceChildren(renderReference(report.result, true)); return; }
+  const counts = [["全部文獻", "total"], ["初檢通過", "format_passed"], ["需修正", "needs_correction"], ["無法確定", "undetermined"], ["DOI 已核對", "doi_confirmed"]];
+  $("#summaryGrid").replaceChildren(...counts.map(([label, key]) => {
+    const card = node("article", "summary-card"); card.append(node("span", "", label), node("strong", "", report.summary[key])); return card;
+  }));
+  $("#referenceList").replaceChildren(...report.results.map((item) => renderReference(item)));
+  filter("all");
 }
-
-function applyFilter() {
-  let visible = 0;
-  $$(".reference-card", elements.list).forEach((card) => {
-    const show = state.filter === "all" || card.dataset.status === state.filter;
-    card.hidden = !show;
-    if (show) visible += 1;
-  });
-  elements.emptyFilter.hidden = visible !== 0;
+function filter(value) {
+  state.filter = value; let visible = 0;
+  $$(".reference-card").forEach((card) => { card.hidden = value !== "all" && card.dataset.status !== value; if (!card.hidden) visible++; });
+  $$("[data-filter]").forEach((button) => button.classList.toggle("active", button.dataset.filter === value));
+  $("#emptyFilter").hidden = visible !== 0;
 }
-
-$$('.filter-tabs button').forEach((button) => button.addEventListener("click", () => {
-  state.filter = button.dataset.filter;
-  $$('.filter-tabs button').forEach((item) => item.classList.toggle("active", item === button));
-  applyFilter();
+$$("[data-filter]").forEach((button) => button.addEventListener("click", () => filter(button.dataset.filter)));
+$$("[data-export]").forEach((button) => button.addEventListener("click", () => {
+  if (!state.report || state.report.mode !== "checker") return;
+  const kind = button.dataset.export;
+  const content = kind === "json" ? JSON.stringify(state.report, null, 2) : state.report.exports[kind];
+  const url = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
+  const link = node("a"); link.href = url; link.download = `apa7-${kind}.${kind === "json" ? "json" : kind === "markdown" ? "md" : "txt"}`;
+  document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }));
-
-$("#newAnalysis").addEventListener("click", () => {
-  clearFile(); state.report = null; elements.results.hidden = true;
-  $(".workspace-card").scrollIntoView({ behavior: "smooth", block: "center" });
-});
-
-$("#exportButton").addEventListener("click", () => {
-  const options = $("#exportOptions"); const expanded = !options.hidden; options.hidden = expanded;
-  $("#exportButton").setAttribute("aria-expanded", String(!expanded));
-});
-
-function download(content, filename, type) {
-  const url = URL.createObjectURL(new Blob([content], { type }));
-  const anchor = document.createElement("a"); anchor.href = url; anchor.download = filename; anchor.click();
-  URL.revokeObjectURL(url);
-}
-
-$$('[data-export]').forEach((button) => button.addEventListener("click", () => {
-  if (!state.report) return;
-  const base = state.report.upload.filename.replace(/\.[^.]+$/, "");
-  if (button.dataset.export === "json") download(JSON.stringify(state.report, null, 2), `${base}-apa7-audit.json`, "application/json");
-  if (button.dataset.export === "markdown") download(state.report.exports.markdown, `${base}-apa7-audit.md`, "text/markdown");
-  if (button.dataset.export === "text") download(state.report.exports.corrected_references, `${base}-corrected-references.txt`, "text/plain");
-  $("#exportOptions").hidden = true;
-  showToast("匯出檔案已建立");
-}));
-
-document.addEventListener("click", (event) => {
-  if (!event.target.closest(".export-menu")) { $("#exportOptions").hidden = true; $("#exportButton").setAttribute("aria-expanded", "false"); }
-});
-

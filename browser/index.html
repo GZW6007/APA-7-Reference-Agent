@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      name="description"
+      content="使用自己的 LLM API，在瀏覽器檢查中英文 APA 7 參考文獻。支援 Ollama、OpenAI、Gemini。"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>APA 7 Reference Agent</title>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="#"
+        ><span class="mark">A⁷</span
+        ><span
+          >Reference Agent<small>APA 7 · YOUR MODEL, YOUR DOCUMENT</small></span
+        ></a
+      ><a
+        href="https://github.com/GZW6007/APA-7-Reference-Agent"
+        target="_blank"
+        rel="noreferrer"
+        >GitHub ↗</a
+      >
+    </header>
+    <main>
+      <section class="hero">
+        <div class="eyebrow">REFERENCE WITH CONFIDENCE</div>
+        <h1>讓引用更準確，<br /><em>讓研究更專注。</em></h1>
+        <p>
+          上傳論文，找出參考文獻列表，逐條檢查 APA 第七版格式。<br />連接你選擇的雲端模型，或電腦上的
+          Ollama。
+        </p>
+        <div class="chips">
+          <span>中英文文獻</span><span>逐條修正說明</span
+          ><span>DOI 選用查證</span>
+        </div>
+      </section>
+      <section class="panel" aria-labelledby="settings-title">
+        <div class="section-title">
+          <div>
+            <small>01 / CONNECT</small>
+            <h2 id="settings-title">連接你的 AI 模型</h2>
+          </div>
+          <span class="badge">API Key 僅保留在本頁記憶體</span>
+        </div>
+        <div class="grid">
+          <label
+            >服務預設<select id="provider">
+              <option value="ollama">本機 Ollama</option>
+              <option value="openai">OpenAI</option>
+              <option value="gemini">Google Gemini</option>
+              <option value="groq">Groq</option>
+              <option value="openrouter">OpenRouter</option>
+              <option value="custom">其他相容服務</option>
+            </select></label
+          ><label
+            >API 協定<select id="protocol">
+              <option value="ollama">Ollama 原生 API</option>
+              <option value="chat">OpenAI Chat Completions 相容</option>
+              <option value="responses">OpenAI Responses</option>
+              <option value="gemini">Gemini generateContent</option>
+            </select></label
+          ><label class="wide"
+            >API 基底網址<input
+              id="base"
+              type="url"
+              value="http://127.0.0.1:11434"
+              placeholder="https://api.example.com/v1"
+              autocomplete="off"
+              spellcheck="false"
+            /><small
+              >填到 /v1 或 /v1beta 等基底路徑；不要加 /chat/completions 或
+              /api/chat。</small
+            ></label
+          ><label
+            >API Key<input
+              id="key"
+              type="password"
+              placeholder="本機 Ollama 通常不需要"
+              autocomplete="off"
+              spellcheck="false" /></label
+          ><label
+            >模型名稱<input
+              id="model"
+              list="models"
+              placeholder="例如 gemma4:12b；可自行輸入"
+              autocomplete="off"
+              spellcheck="false" /><datalist id="models"></datalist></label
+          ><label
+            >JSON 回應模式<select id="mode">
+              <option value="json">JSON object（相容性較高）</option>
+              <option value="schema">嚴格 JSON Schema</option>
+              <option value="prompt">
+                僅提示詞（部分相容服務適用）
+              </option></select
+            ><small>Ollama 與 Gemini 固定使用原生結構化輸出。</small></label
+          >
+          <div class="actions">
+            <button id="models-btn" class="secondary">讀取模型清單</button
+            ><button id="connect" class="secondary">測試連線</button>
+          </div>
+        </div>
+        <p id="destination" class="hint"></p>
+        <p id="connection" role="status" aria-live="polite"></p>
+        <details>
+          <summary>Ollama 連線設定與常見問題</summary>
+          <p>
+            此網站透過瀏覽器直接連接這台電腦的 Ollama。請先安裝並啟動
+            Ollama，模型需已下載。其他電腦上的 127.0.0.1 會指向該台電腦。
+          </p>
+          <ol>
+            <li>Windows 工作列的 Ollama 圖示 → Quit / 結束。</li>
+            <li>
+              開始功能表搜尋「編輯您帳戶的環境變數」，在「使用者變數」新增
+              <code>OLLAMA_ORIGINS</code>。
+            </li>
+            <li>
+              變數值填入此網站的來源：<code id="origin"></code
+              >（不含後方路徑）。
+            </li>
+            <li>
+              按確定，從開始功能表重新開啟 Ollama，回此頁按「讀取模型清單」。
+            </li>
+            <li>
+              若瀏覽器詢問本機／區域網路存取權，請允許。不同瀏覽器的支援程度可能不同；連線受阻時可使用近期版本
+              Chrome，或改用支援 CORS 的雲端 API。
+            </li>
+          </ol>
+          <p>
+            不需要把 Ollama 開放到公網，也不需要修改 OLLAMA_HOST。macOS / Linux
+            環境變數設定請參考
+            <a
+              href="https://docs.ollama.com/faq"
+              target="_blank"
+              rel="noreferrer"
+              >Ollama 官方說明 ↗</a
+            >。
+          </p>
+          <p>
+            「HTTP 401/403」通常是金鑰、權限或 Ollama 來源限制；「HTTP
+            400」請確認模型與 JSON 模式。瀏覽器的「無法連線」無法單憑訊息區分
+            CORS、離線或本機存取權。其他服務須自行允許此網站的跨來源請求。
+          </p>
+        </details>
+      </section>
+      <section class="panel" aria-labelledby="upload-title">
+        <div class="section-title">
+          <div>
+            <small>02 / ANALYZE</small>
+            <h2 id="upload-title">把文件交給 Agent</h2>
+          </div>
+        </div>
+        <div class="tabs">
+          <label
+            ><input type="radio" name="task" value="check" checked />
+            檢查參考文獻列表</label
+          ><label
+            ><input type="radio" name="task" value="generate" />
+            產生這份文件的引用</label
+          >
+        </div>
+        <label class="drop" id="drop">
+          <span class="file-icon">↥</span
+          ><strong id="filename">選取或拖曳文件到這裡</strong
+          ><span>PDF、DOCX、TXT · 上限 20 MB · PDF 上限 400 頁</span
+          ><input id="file" type="file" accept=".pdf,.docx,.txt" /></label
+        ><label class="paste-label"
+          >或貼上參考文獻區塊／文件文字<textarea
+            id="text"
+            rows="5"
+            placeholder="參考文獻\n王小明（2023）。……\nSmith, J. (2024). …"
+          ></textarea>
+        </label>
+        <p class="hint">
+          若同時選取檔案與填入文字，會使用貼上的文字。掃描 PDF 需先做
+          OCR；多欄排版可能需要人工調整閱讀順序。
+        </p>
+        <label class="check"
+          ><input id="verify" type="checkbox" checked /> 只對原文已列出的 DOI
+          額外查詢 Crossref</label
+        >
+        <div class="notice">
+          按下分析後，文件文字會傳送至你指定的 API。雲端 API
+          可能計費；全文區塊辨識會分批送出。API Key 不會傳給 GitHub 或
+          Crossref，本頁不儲存文件與金鑰。
+        </div>
+        <div class="actions">
+          <button id="run" class="primary">開始分析 →</button
+          ><button id="cancel" class="secondary" disabled>停止</button
+          ><button id="demo" class="text-button">
+            看看示範結果（不呼叫 API）
+          </button>
+        </div>
+        <p id="progress" role="status" aria-live="polite">準備就緒。</p>
+        <p id="error" class="error" role="alert"></p>
+      </section>
+      <section id="results" class="results" hidden>
+        <div class="section-title">
+          <div>
+            <small>03 / REVIEW</small>
+            <h2>分析結果</h2>
+          </div>
+          <div class="actions">
+            <button id="export-json" class="secondary">下載 JSON</button
+            ><button id="export-md" class="secondary">下載 Markdown</button>
+          </div>
+        </div>
+        <p id="result-note" class="hint"></p>
+        <div id="summary" class="summary"></div>
+        <label id="filter-label"
+          >顯示<select id="filter">
+            <option value="all">所有項目</option>
+            <option value="needs_correction">建議修正</option>
+            <option value="undetermined">需人工確認</option>
+            <option value="format_passed">未發現文字格式問題</option>
+          </select></label
+        >
+        <div id="cards"></div>
+      </section>
+      <footer>
+        <p>
+          模型分析是建議，並非 APA
+          認證。純文字無法確認斜體、縮排與行距；請依原稿與 APA 指引複核。
+        </p>
+        <p>
+          瀏覽器版 v1.0 ·
+          <a
+            href="https://apastyle.apa.org/style-grammar-guidelines/references"
+            target="_blank"
+            rel="noreferrer"
+            >APA Style ↗</a
+          >
+          ·
+          <a
+            href="https://github.com/GZW6007/APA-7-Reference-Agent"
+            target="_blank"
+            rel="noreferrer"
+            >原始碼與使用說明 ↗</a
+          >
+        </p>
+      </footer>
+    </main>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

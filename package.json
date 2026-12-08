@@ -1,0 +1,22 @@
+{
+  "name": "apa7-reference-agent-pages",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "test": "node --test browser/test/*.test.js",
+    "test:ui": "node browser/test/ui.cjs"
+  },
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "mammoth": "^1.13.1",
+    "pdfjs-dist": "^6.5.438"
+  },
+  "devDependencies": {
+    "jsdom": "^31.0.1",
+    "prettier": "^3.10.2",
+    "vite": "^8.4.2"
+  }
+}

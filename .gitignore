@@ -10,3 +10,6 @@ apa7-report/
 
 startup.log
 startup-bootstrap.log
+
+node_modules/
+dist/

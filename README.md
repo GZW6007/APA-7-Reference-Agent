@@ -91,7 +91,7 @@ APA 官方：[References](https://apastyle.apa.org/style-grammar-guidelines/refe
 
 ## 驗證範圍
 
-自動化測試使用模擬 API 回覆，驗證請求格式、金鑰傳送、結構驗證、跨行中文引用、區塊不存在時停止、DOI 狀態及部分失敗保留。這些測試不代表已測試使用者的金鑰、實體 Ollama 或各模型的 APA 判斷準確率。
+自動化測試包含實際 PDF、DOCX、TXT 範例的瀏覽器解析，並使用模擬 API 回覆驗證請求格式、金鑰傳送、結構驗證、跨行中文引用、區塊不存在時停止、DOI 狀態及部分失敗保留。這些測試不代表已測試使用者的金鑰、實體 Ollama 或各模型的 APA 判斷準確率。
 
 ## License
 

@@ -29,6 +29,9 @@ const { DOMMatrix, Path2D, ImageData } = require("@napi-rs/canvas");
     DOMMatrix,
     Path2D,
     ImageData,
+    Response,
+    Request,
+    Headers,
     TextEncoder,
     TextDecoder,
     ReadableStream,
@@ -61,6 +64,7 @@ const { DOMMatrix, Path2D, ImageData } = require("@napi-rs/canvas");
       json: async () => ({ message: { content: JSON.stringify(d) } }),
     };
   };
+  w.pdfjsWorker = await import("pdfjs-dist/legacy/build/pdf.worker.mjs");
   w.eval(js);
   const q = (id) => w.document.getElementById(id);
   if (q("destination").textContent.includes("127.0.0.1") === false)
@@ -86,8 +90,37 @@ const { DOMMatrix, Path2D, ImageData } = require("@napi-rs/canvas");
   q("filter").dispatchEvent(new w.Event("change"));
   if (!q("cards").textContent.includes("沒有項目"))
     throw Error("filter failed");
+  const fixtures = JSON.parse(
+    fs.readFileSync(root + "/browser/test/fixtures.json", "utf8"),
+  );
+  q("filter").value = "all";
+  for (const [name, data] of Object.entries(fixtures)) {
+    const bytes = Buffer.from(data, "base64");
+    const arrayBuffer = new w.Uint8Array(bytes).buffer;
+    const file = {
+      name,
+      size: bytes.length,
+      arrayBuffer: async () => arrayBuffer,
+      text: async () => bytes.toString("utf8"),
+    };
+    Object.defineProperty(q("file"), "files", {
+      value: [file],
+      configurable: true,
+    });
+    q("text").value = "";
+    const before = fetches;
+    q("run").click();
+    for (let i = 0; i < 500 && q("run").disabled; i++)
+      await new Promise((r) => setTimeout(r, 20));
+    if (q("error").textContent)
+      throw Error(name + ": " + q("error").textContent);
+    if (fetches - before !== 3)
+      throw Error(name + ": file did not reach complete mocked workflow");
+    if (!q("cards").textContent.includes("A sample study"))
+      throw Error(name + ": original text missing");
+  }
   console.log(
-    "PASS: built browser app initializes; demo uses zero API requests; full mocked reference analysis renders; filter works.",
+    "PASS: built browser app initializes; demo uses zero API requests; full mocked reference analysis renders; filter works; real PDF, DOCX and TXT parsing pass.",
   );
   dom.window.close();
 })();

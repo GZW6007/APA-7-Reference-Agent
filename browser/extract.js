@@ -1,5 +1,5 @@
-import * as pdfjs from "pdfjs-dist";
-import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
+import worker from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 import mammoth from "mammoth/mammoth.browser.js";
 pdfjs.GlobalWorkerOptions.workerSrc = worker;
 export function textLines(text, page = 1) {
@@ -21,10 +21,11 @@ export async function extract(file, onProgress = () => {}) {
     });
     lines = textLines(d.value, 0);
   } else if (ext === "pdf") {
-    const pdf = await pdfjs.getDocument({
+    const loadingTask = pdfjs.getDocument({
       data: new Uint8Array(await file.arrayBuffer()),
       isEvalSupported: false,
-    }).promise;
+    });
+    const pdf = await loadingTask.promise;
     try {
       if (pdf.numPages > 400) throw Error("最多支援 400 頁，請拆分文件。");
       for (let p = 1; p <= pdf.numPages; p++) {
@@ -52,7 +53,7 @@ export async function extract(file, onProgress = () => {}) {
         page.cleanup();
       }
     } finally {
-      await pdf.destroy();
+      await loadingTask.destroy();
     }
   } else throw Error("支援 PDF、DOCX、UTF-8 TXT。");
   lines = lines.filter((x) => x.text);
